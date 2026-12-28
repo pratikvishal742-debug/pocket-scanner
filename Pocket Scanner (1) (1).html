@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pocket Scanner</title>
+<meta name="claude:search" content="A document scanner app in the browser. Take or choose photos, drag the corners to crop, apply a scan filter, and save a PDF or JPG at a smaller or larger size in KB. Similar to Clear Scanner.">
+<style>
+:root{--bg:#eef1f0;--card:#fff;--ink:#14231f;--accent:#08785c;--on:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1a17;--card:#1b2925;--ink:#e8f2ee;--accent:#4fd1a8;--on:#08251c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1a17;--card:#1b2925;--ink:#e8f2ee;--accent:#4fd1a8;--on:#08251c;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:600px;margin:0 auto;padding:20px 16px}
+h1{margin:0 0 14px;font-size:2rem}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;align-items:center}
+button,.pick,select,input[type=number]{font:600 1rem system-ui,sans-serif;border:2px solid var(--accent);border-radius:8px;padding:10px 14px;background:var(--card);color:var(--ink);cursor:pointer}
+.main{background:var(--accent);color:var(--on)}
+.pick input{display:none}
+input[type=number]{width:110px}
+[hidden]{display:none!important}
+canvas{display:block;max-width:100%;margin:auto;touch-action:none}
+#pages img{height:110px;border:1px solid var(--ink);background:#fff}
+#pages button{padding:2px}
+</style>
+</head>
+<body>
+<main>
+<h1>Pocket Scanner</h1>
+<div class="row">
+<label class="pick main">Take photo<input type="file" accept="image/*" capture="environment" id="cam"></label>
+<label class="pick">Choose images<input type="file" accept="image/*" multiple id="gal"></label>
+</div>
+<div class="row">
+<label class="pick">Open PDF<input type="file" accept="application/pdf,.pdf" id="pdf"></label>
+<select id="dpi" aria-label="PDF quality in DPI"><option value="100">100 DPI</option><option value="150" selected>150 DPI</option><option value="200">200 DPI</option><option value="300">300 DPI</option></select>
+</div>
+<section id="edit" hidden>
+<p>Drag the four dots to the corners of your paper.</p>
+<canvas id="cv"></canvas>
+<div class="row">
+<select id="filter" aria-label="Filter"><option value="color">Clear colour</option><option value="gray">Grey</option><option value="bw">Black and white</option><option value="none">Original</option></select>
+<button id="rotate">Rotate</button>
+<button id="add" class="main">Add page</button>
+</div>
+</section>
+<div class="row" id="pages"></div>
+<section id="out" hidden>
+<p>Tap a page to remove it.</p>
+<div class="row">
+<select id="mode" aria-label="Size rule"><option value="max">Reduce: keep under</option><option value="min">Add: make at least</option></select>
+<input type="number" id="kb" value="200" min="10" max="10000" aria-label="Size in KB"> KB
+</div>
+<div class="row">
+<button class="main" data-t="pdf">Save PDF</button>
+<button data-t="jpg">Save JPG (page 1)</button>
+</div>
+<p id="status" aria-live="polite"></p>
+</section>
+<p style="margin-top:40px;text-align:center">This website is designed by Pratik Vishal</p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), cv=$('cv'), cx=cv.getContext('2d');
+const mk=(w,h)=>Object.assign(document.createElement('canvas'),{width:Math.max(1,Math.round(w)),height:Math.max(1,Math.round(h))});
+let queue=[], src=null, pts=[], drag=-1, pages=[], busy=false;
+
+async function load(){
+  const f=queue.shift();
+  if(!f){src=null;$('edit').hidden=true;return;}
+  const url=URL.createObjectURL(f), img=new Image();
+  img.src=url;
+  try{await img.decode();}catch(e){alertMsg('One image could not be opened.');return load();}
+  const k=Math.min(1,2000/Math.max(img.width,img.height));
+  src=mk(img.width*k,img.height*k);
+  src.getContext('2d').drawImage(img,0,0,src.width,src.height);
+  URL.revokeObjectURL(url);
+  reset();
+}
+function alertMsg(t){$('out').hidden=false;$('status').textContent=t;}
+function reset(){
+  const w=src.width,h=src.height,m=.05;
+  pts=[[w*m,h*m],[w*(1-m),h*m],[w*(1-m),h*(1-m)],[w*m,h*(1-m)]];
+  $('edit').hidden=false;draw();
+}
+function draw(){
+  cv.width=src.width;cv.height=src.height;
+  cx.drawImage(src,0,0);
+  cx.strokeStyle='#00b386';cx.fillStyle='#00b386';cx.lineWidth=src.width/150;
+  cx.beginPath();pts.forEach(p=>cx.lineTo(...p));cx.closePath();cx.stroke();
+  pts.forEach(p=>{cx.beginPath();cx.arc(...p,src.width/35,0,7);cx.fill();});
+}
+const at=e=>{const r=cv.getBoundingClientRect();return[Math.min(cv.width,Math.max(0,(e.clientX-r.left)*cv.width/r.width)),Math.min(cv.height,Math.max(0,(e.clientY-r.top)*cv.height/r.height))];};
+cv.onpointerdown=e=>{const p=at(e),d=pts.map(q=>Math.hypot(q[0]-p[0],q[1]-p[1]));drag=d.indexOf(Math.min(...d));cv.setPointerCapture(e.pointerId);};
+cv.onpointermove=e=>{if(drag>=0){pts[drag]=at(e);draw();}};
+cv.onpointerup=cv.onpointercancel=()=>drag=-1;
+
+function scan(){
+  const [[x0,y0],[x1,y1],[x2,y2],[x3,y3]]=pts, len=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  const out=mk(Math.max(len(pts[0],pts[1]),len(pts[3],pts[2])),Math.max(len(pts[0],pts[3]),len(pts[1],pts[2])));
+  const dx1=x1-x2,dx2=x3-x2,sx=x0-x1+x2-x3,dy1=y1-y2,dy2=y3-y2,sy=y0-y1+y2-y3,den=dx1*dy2-dx2*dy1||1;
+  const g=(sx*dy2-dx2*sy)/den,h=(dx1*sy-sx*dy1)/den;
+  const a=x1-x0+g*x1,b=x3-x0+h*x3,d=y1-y0+g*y1,e=y3-y0+h*y3;
+  const W=out.width,H=out.height,S=src.getContext('2d').getImageData(0,0,src.width,src.height).data;
+  const o=out.getContext('2d'),D=o.createImageData(W,H),mode=$('filter').value;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const u=x/W,v=y/H,z=g*u+h*v+1;
+    const px=Math.min(src.width-1,Math.max(0,Math.round((a*u+b*v+x0)/z))),py=Math.min(src.height-1,Math.max(0,Math.round((d*u+e*v+y0)/z)));
+    const i=(py*src.width+px)*4,j=(y*W+x)*4;
+    let c=[S[i],S[i+1],S[i+2]];
+    const l=.3*c[0]+.59*c[1]+.11*c[2];
+    if(mode==='color')c=c.map(n=>(n-128)*1.3+145);
+    if(mode==='gray')c=[l,l,l].map(n=>(n-128)*1.2+140);
+    if(mode==='bw')c=Array(3).fill(l>125?255:0);
+    D.data.set(c,j);D.data[j+3]=255;
+  }
+  o.putImageData(D,0,0);return out;
+}
+function list(){
+  $('pages').replaceChildren(...pages.map((p,i)=>{
+    const b=document.createElement('button'),im=new Image();
+    im.src=p.toDataURL('image/jpeg',.6);im.alt='Remove page '+(i+1);b.append(im);
+    b.onclick=()=>{pages.splice(i,1);list();};return b;
+  }));
+  $('out').hidden=!pages.length;$('status').textContent='';
+}
+for(const id of ['cam','gal'])$(id).onchange=e=>{queue.push(...e.target.files);e.target.value='';if(!src)load();};
+$('pdf').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';
+  if(!f||busy)return;
+  busy=true;alertMsg('Opening PDF…');
+  try{
+    const doc=await pdfjsLib.getDocument({data:new Uint8Array(await f.arrayBuffer())}).promise;
+    const added=[];
+    for(let i=1;i<=doc.numPages;i++){
+      alertMsg(`Reading page ${i} of ${doc.numPages}…`);
+      const page=await doc.getPage(i),base=page.getViewport({scale:1});
+      const view=page.getViewport({scale:Math.min($('dpi').value/72,3500/Math.max(base.width,base.height))});
+      const c=mk(view.width,view.height),ctx=c.getContext('2d');
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);
+      await page.render({canvasContext:ctx,viewport:view}).promise;
+      c.pt=base.width;added.push(c);
+    }
+    pages.push(...added);list();
+    alertMsg('PDF added. Choose a size, then tap Save PDF.');
+  }catch(err){alertMsg('This PDF could not be opened. If it has a password, remove it first.');}
+  busy=false;
+};
+$('add').onclick=()=>{pages.push(scan());list();load();};
+$('rotate').onclick=()=>{const r=mk(src.height,src.width),c=r.getContext('2d');c.translate(r.width,0);c.rotate(Math.PI/2);c.drawImage(src,0,0);src=r;reset();};
+
+async function jpeg(p,s,q){
+  const c=mk(p.width*s,p.height*s);
+  c.getContext('2d').drawImage(p,0,0,c.width,c.height);
+  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',q));
+  return new Uint8Array(await blob.arrayBuffer());
+}
+async function build(type,list,s,q){
+  if(type==='jpg')return jpeg(list[0],s,q);
+  const doc=await PDFLib.PDFDocument.create();
+  for(const p of list){
+    const img=await doc.embedJpg(await jpeg(p,s,q)),w=p.pt||595,h=w*p.height/p.width;
+    doc.addPage([w,h]).drawImage(img,{x:0,y:0,width:w,height:h});
+  }
+  return doc.save();
+}
+async function pad(type,data,need){
+  if(type==='pdf'){
+    const doc=await PDFLib.PDFDocument.load(data);
+    doc.context.register(doc.context.stream(new Uint8Array(need)));
+    return doc.save();
+  }
+  const parts=[data.slice(0,2)];
+  while(need>0){
+    const n=Math.min(65533,Math.max(2,need-2)),seg=new Uint8Array(n+2);
+    seg.set([255,254,n>>8,n&255]);parts.push(seg);need-=n+2;
+  }
+  parts.push(data.slice(2));
+  return new Uint8Array(await new Blob(parts).arrayBuffer());
+}
+const host=window.claude&&window.claude.use?window.claude.use('downloads'):null;
+async function save(type){
+  const kb=Number($('kb').value),min=$('mode').value==='min';
+  if(busy||!pages.length)return;
+  if(!(kb>=10&&kb<=10000))return alertMsg('Enter a size from 10 to 10000 KB.');
+  busy=true;alertMsg('Working…');
+  const list=pages.slice();
+  try{
+    let data;
+    if(min){
+      data=await build(type,list,1,.92);
+      if(data.length<kb*1024)data=await pad(type,data,kb*1024-data.length);
+    }else{
+      for(const [s,q] of [[1,.9],[1,.75],[.85,.68],[.7,.6],[.55,.52],[.42,.45],[.3,.4],[.22,.35]]){
+        data=await build(type,list,s,q);
+        if(data.length<=kb*1000)break;
+      }
+    }
+    const info=`Size: ${Math.round(data.length/1000)} KB.`+(!min&&data.length>kb*1000?' That is the smallest possible here, still over your limit.':'');
+    const name='scan.'+type,blob=new Blob([data],{type:type==='pdf'?'application/pdf':'image/jpeg'});
+    const d=host&&await host;
+    if(d)await d.save({filename:name,data:blob});
+    else{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();}
+    alertMsg(info);
+  }catch(e){alertMsg('The file was not saved. Please try again.');}
+  busy=false;
+}
+document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>save(b.dataset.t));
+</script>
+</body>
+</html>
